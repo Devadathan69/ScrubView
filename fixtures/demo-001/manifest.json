@@ -1,0 +1,42 @@
+{
+  "case_id": "demo-001",
+  "asset_revision": "starter-v1",
+  "study_uid": "1.2.826.0.1.3680043.10.543.1",
+  "series_uid": "1.2.826.0.1.3680043.10.543.2",
+  "frame_of_reference_uid": "1.2.826.0.1.3680043.10.543.3",
+  "scene_origin_lps_mm": [0, 0, 0],
+  "image_orientation_patient": [1, 0, 0, 0, 1, 0],
+  "pixel_spacing_mm": [1.2, 0.8],
+  "rows": 128,
+  "columns": 128,
+  "slices": [
+    {
+      "sop_instance_uid": "1.2.826.0.1.3680043.10.543.36",
+      "image_position_lps_mm": [-51.2, -76.8, 7.5],
+      "url": "./slices/036.dcm"
+    },
+    {
+      "sop_instance_uid": "1.2.826.0.1.3680043.10.543.37",
+      "image_position_lps_mm": [-51.2, -76.8, 10],
+      "url": "./slices/037.dcm"
+    },
+    {
+      "sop_instance_uid": "1.2.826.0.1.3680043.10.543.38",
+      "image_position_lps_mm": [-51.2, -76.8, 12.5],
+      "url": "./slices/038.dcm"
+    }
+  ],
+  "landmarks": [
+    { "id": "alpha", "label": "Alpha", "lps_mm": [18.4, -50.4, 10] },
+    { "id": "beta", "label": "Beta", "lps_mm": [-20.8, 22.8, 12.5] }
+  ],
+  "meshes": [
+    { "id": "body", "url": "./meshes/body.json" },
+    { "id": "alpha", "url": "./meshes/alpha.json" },
+    { "id": "beta", "url": "./meshes/beta.json" }
+  ],
+  "window_presets": [
+    { "id": "soft-tissue", "label": "Soft tissue", "voi": { "lower": -160, "upper": 240 } },
+    { "id": "wide", "label": "Wide", "voi": { "lower": -1024, "upper": 1024 } }
+  ]
+}
