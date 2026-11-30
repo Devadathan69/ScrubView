@@ -1,6 +1,7 @@
+import { SessionReplacedError } from "./api";
 import type { ImagingCase } from "./fixture";
 import type {
-  Camera, CaseView, CommandRequest, MutationContext, MutationResult, ReportEntry,
+  ActionRequest, Camera, CaseView, CommandRequest, MutationResult, ReportEntry,
   ScrubViewApi, Session, ViewAction,
 } from "./types";
 
@@ -16,18 +17,81 @@ interface SavedReference {
 interface MockSession {
   session: Session;
   references: SavedReference[];
-  requests: Record<string, { input: string; output: MutationResult }>;
+  requests: Record<string, ({ hash: string } | { input: string }) & { output: MutationResult }>;
 }
 
 const storageKey = "scrubview-starter-v1";
-const numberWords = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const commandsPath = "/api/session/commands";
+const actionsPath = "/api/session/view-actions";
+const noteHint = "Use one ‘with the note’ delimiter followed by the text to save.";
+const angleHint = "Choose a rotation between 1 and 180 degrees.";
+const stepHint = "Choose a slice count between 1 and 100.";
+const entryHint = "Choose a positive, whole report entry number.";
+const strayHyphen = /(?<![\p{L}\p{N}_])-|-(?![\p{L}\p{N}_])/u;
+
+function canonicalJson(value: unknown) {
+  return JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item);
+}
+
+async function sha256(text: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function phrase(text: string) {
+  return text.toLowerCase().trim().replace(/[.!?]+$/, "").trim().replace(/\s+/g, " ");
+}
+
+function alias(label: string) {
+  return phrase(label.replace(/-/g, " "));
+}
+
+function targetAlias(label: string) {
+  return alias(label).replace(/^the /, "").replace(/^target /, "");
+}
+
+const units = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const numberWords = new Map(units.map((word, i) => [word, i]));
+"twenty thirty forty fifty sixty seventy eighty ninety".split(" ").forEach((word, i) => {
+  const tens = (i + 2) * 10;
+  numberWords.set(word, tens);
+  for (let n = 1; n < 10; n++) numberWords.set(`${word} ${units[n]}`, tens + n);
+});
+for (const [word, n] of [...numberWords]) if (n) numberWords.set(`one hundred ${word}`, 100 + n);
+numberWords.set("one hundred", 100);
+
+function quantity(text: string, limit: number) {
+  // Hyphens may join number words (twenty-five); a sign is never a separator.
+  const words = text.replace(/(?<=[a-z])-(?=[a-z])/g, " ");
+  const n = /^\d+$/.test(text) ? Number(text) : numberWords.get(words);
+  return n !== undefined && n >= 1 && n <= limit ? n : undefined;
+}
+
+function referenceNumber(text: string) {
+  const open = text.match(/^(?:open|restore) (?:saved )?(?:reference|report entry) #?(.+)$/);
+  return open ? quantity(open[1], 2 ** 31 - 1) : undefined;
+}
+
+function splitNote(transcript: string) {
+  // Interpret only the instruction, never the text dictated after the delimiter.
+  const delimiter = /(?<!\S)with\s+(?:the\s+)?note\b/i;
+  const marker = delimiter.exec(transcript);
+  if (!marker) return { instruction: transcript, note: undefined };
+  const instruction = transcript.slice(0, marker.index);
+  const suffix = transcript.slice(marker.index + marker[0].length);
+  const separator = /^(?:[^\S\r\n]*:(?:\r\n|\s)?|\r\n|\s)/.exec(suffix);
+  if (!instruction.trim() || !separator) return;
+  const note = suffix.slice(separator[0].length);
+  if (note.trim() && !delimiter.test(note)) return { instruction, note };
+}
 
 function result(data: MockSession, status: MutationResult["status"], message: string): MutationResult {
   return { ...data.session, status, message };
 }
 
 function apply(data: MockSession, view: CaseView, message: string) {
-  data.session = { revision: data.session.revision + 1, view };
+  data.session = { ...data.session, revision: data.session.revision + 1, view };
   return result(data, "applied", message);
 }
 
@@ -42,31 +106,78 @@ function rotate(camera: Camera, degrees: number): Camera {
 
 export function createMockApi(imaging: ImagingCase): ScrubViewApi {
   const { manifest, sliceIds } = imaging;
+  let lastSession: string | undefined;
 
   function reset(): MockSession {
-    const data = { session: { revision: 0, view: imaging.initialView() }, references: [], requests: {} };
+    const data = { session: { session_id: crypto.randomUUID(), revision: 0, view: imaging.initialView() }, references: [], requests: {} };
     sessionStorage.setItem(storageKey, JSON.stringify(data));
     return data;
   }
 
-  function read(): MockSession {
+  function read(expectedSession?: string): MockSession {
     const saved = sessionStorage.getItem(storageKey);
-    return saved ? JSON.parse(saved) : reset();
+    const data: MockSession = saved ? JSON.parse(saved) : reset();
+    if (!data.session.session_id) {
+      // Keep existing references (including their published IDs) and replay history on upgrade.
+      data.session.session_id = crypto.randomUUID();
+      sessionStorage.setItem(storageKey, JSON.stringify(data));
+    }
+    if (expectedSession !== undefined && data.session.session_id !== expectedSession) {
+      throw new SessionReplacedError("This browser switched demo sessions.");
+    }
+    return data;
   }
 
-  function mutate(request: MutationContext, operation: (data: MockSession) => MutationResult) {
-    const data = read();
-    const input = JSON.stringify(request);
-    const previous = Object.hasOwn(data.requests, request.command_id) && data.requests[request.command_id];
-    if (previous) {
-      return previous.input === input ? previous.output : result(data, "conflict", "This command ID was already used.");
+  function bind(data: MockSession) {
+    lastSession = data.session.session_id;
+    return data.session;
+  }
+
+  function boundId() {
+    return lastSession ?? bind(read()).session_id;
+  }
+
+  function assetError(view: CaseView) {
+    if (view.case_id !== manifest.case_id) return "This view belongs to a different case.";
+    if (view.asset_revision !== manifest.asset_revision) return "This view belongs to a different asset revision.";
+  }
+
+  async function mutate<T extends CommandRequest | ActionRequest>(endpoint: string, body: T,
+    operation: (data: MockSession, request: T) => MutationResult, expectedSession = boundId()) {
+    const request = structuredClone(body);
+    const canonical = canonicalJson({ endpoint, ...request });
+    const hash = await sha256(canonical);
+    // Read after hashing so another in-flight mutation can't be overwritten with an old snapshot.
+    const data = read(expectedSession);
+    if (Object.hasOwn(data.requests, request.command_id)) {
+      const previous = data.requests[request.command_id];
+      if ("hash" in previous) {
+        if (previous.hash === hash) return { ...previous.output, session_id: data.session.session_id };
+      } else {
+        const legacy: CommandRequest | ActionRequest = JSON.parse(previous.input);
+        const path = "transcript" in legacy ? commandsPath : actionsPath;
+        if (canonicalJson({ endpoint: path, ...legacy }) === canonical) {
+          const output = { ...previous.output, session_id: data.session.session_id };
+          if (output.status === "applied") {
+            if ("transcript" in legacy) {
+              const number = referenceNumber(phrase(legacy.transcript));
+              if (number) output.restored_evidence_id = data.references[number - 1]?.entry.evidence_id;
+            } else if (legacy.action.type === "OPEN_REFERENCE") output.restored_evidence_id = legacy.action.evidence_id;
+          }
+          data.requests[request.command_id] = { hash, output };
+          sessionStorage.setItem(storageKey, JSON.stringify(data));
+          return output;
+        }
+      }
+      return result(data, "conflict", "This command ID was used for a different request.");
     }
     if (data.session.revision !== request.expected_revision) {
       return result(data, "conflict", "The view changed. Review the current view and try again.");
     }
-    const output = operation(data);
+    const error = assetError(data.session.view);
+    const output = error ? result(data, "unsupported", `${error} Start a new demo session.`) : operation(data, request);
     if (output.status !== "conflict") {
-      data.requests[request.command_id] = { input, output };
+      data.requests = { ...data.requests, [request.command_id]: { hash, output } };
       sessionStorage.setItem(storageKey, JSON.stringify(data));
     }
     return output;
@@ -74,11 +185,12 @@ export function createMockApi(imaging: ImagingCase): ScrubViewApi {
 
   function restore(data: MockSession, saved?: SavedReference) {
     if (!saved) return result(data, "clarify", "Choose an existing report entry.");
-    if (saved.view.case_id !== manifest.case_id || saved.view.asset_revision !== manifest.asset_revision ||
-        saved.series_uid !== manifest.series_uid || saved.frame_of_reference_uid !== manifest.frame_of_reference_uid) {
-      return result(data, "unsupported", "This report entry belongs to a different asset revision.");
-    }
-    return apply(data, saved.view, "Saved view restored.");
+    const error = assetError(saved.view);
+    if (error) return result(data, "unsupported", error);
+    if (saved.frame_of_reference_uid !== manifest.frame_of_reference_uid) return result(data, "unsupported", "This report entry belongs to a different frame of reference.");
+    if (saved.series_uid !== manifest.series_uid) return result(data, "unsupported", "This report entry belongs to a different image series.");
+    if (!sliceIds.includes(saved.view.sop_instance_uid)) return result(data, "unsupported", "That slice is unavailable in this case.");
+    return { ...apply(data, saved.view, "Saved view restored."), restored_evidence_id: saved.entry.evidence_id };
   }
 
   function act(data: MockSession, action: ViewAction) {
@@ -93,7 +205,8 @@ export function createMockApi(imaging: ImagingCase): ScrubViewApi {
           ? apply(data, imaging.focus(view, { id: "picked", lps_mm: action.lps_mm }), "Point selected.")
           : result(data, "unsupported", "Pick a point inside the imaging stack.");
       case "SET_WINDOW": {
-        const preset = manifest.window_presets.find((item) => item.id === action.preset_id);
+        const label = alias(action.preset_id);
+        const preset = manifest.window_presets.find((item) => alias(item.id) === label || alias(item.label) === label);
         return preset ? apply(data, { ...view, ct_voi: preset.voi }, "Using " + preset.label + ".")
           : result(data, "clarify", "Choose a display preset from this case.");
       }
@@ -105,53 +218,67 @@ export function createMockApi(imaging: ImagingCase): ScrubViewApi {
   }
 
   function command(data: MockSession, request: CommandRequest): MutationResult {
-    const text = request.transcript.trim();
-    const capture = text.match(/^(?:add this view to (?:the )?report|save (?:this|the current) view)(?:\s+with\s+(?:the\s+)?note(?:\s+|:\s*)([\s\S]+))?[.!?]?$/i);
+    const { transcript } = request;
+    const help = "Try showing a named target, rotating right 30 degrees, or saving this view.";
+    if (!transcript.trim() || [...transcript].length > 2000 || transcript.includes("\0")) return result(data, "unsupported", help);
+    const parts = splitNote(transcript);
+    if (!parts) return result(data, "clarify", noteHint);
+    const { instruction, note } = parts;
+    const text = phrase(instruction);
+    if (!text || /[,;:.!?/\\|&+]|\b(?:and|or|then|also|but|instead|except|before|after|while|unless|if|not|no|never|without|rather|neither|nor)\b|n['’]t\b/.test(text)) {
+      return result(data, "clarify", "Please give one instruction at a time.");
+    }
     const { view, revision } = data.session;
-    if (capture) {
-      if (request.rendered_revision !== revision) return result(data, "conflict", "Wait for both panels before saving.");
-      const entry = { evidence_id: "reference-" + (data.references.length + 1), note: capture[1] ?? "", created_at: new Date().toISOString() };
+    if (/^(?:add this view to (?:the )?report|save (?:this|the current) view)$/.test(text)) {
+      if (request.rendered_revision !== revision) return result(data, "conflict", "Wait for both panels to display the current view before saving.");
+      const entry = { evidence_id: crypto.randomUUID(), note: note ?? "", created_at: new Date().toISOString() };
       data.references.push({ entry, view, revision, event_id: request.command_id,
         series_uid: manifest.series_uid, frame_of_reference_uid: manifest.frame_of_reference_uid });
       return { ...apply(data, view, "View saved to the report."), evidence_id: entry.evidence_id };
     }
-    const phrase = text.toLowerCase().replace(/[.!?]+$/, "").replace(/-/g, " ").replace(/\s+/g, " ");
-    const show = phrase.match(/^(?:show|find|jump to|select) (?:the )?(?:target )?(.+)$/);
-    if (show || manifest.landmarks.some((item) => item.id === phrase)) {
-      const label = show?.[1] ?? phrase;
-      const id = ["target", "mark", "it"].includes(label) ? view.marker?.id : label;
-      const point = manifest.landmarks.find((item) => item.id === id || item.label.toLowerCase() === id);
+    if (note !== undefined || /\b(?:notes?|saying|entitled)\b/.test(text)) return result(data, "clarify", noteHint);
+    const show = text.match(/^(?:show|find|jump to|select) (.+)$/);
+    const rawLabel = show?.[1] ?? text;
+    const label = targetAlias(rawLabel);
+    const contextual = show && ["target", "mark", "it"].includes(rawLabel.replace(/^the /, ""));
+    const point = contextual ? (view.marker ? manifest.landmarks.find((item) => item.id === view.marker?.id)
+      : manifest.landmarks.length === 1 ? manifest.landmarks[0] : undefined)
+      : !strayHyphen.test(rawLabel) && manifest.landmarks.find((item) => [targetAlias(item.id), targetAlias(item.label)].includes(label));
+    if (show || point) {
       return point ? apply(data, imaging.focus(view, { id: point.id, lps_mm: point.lps_mm }), "Showing " + point.label + ".")
-        : result(data, "clarify", "Which target, Alpha or Beta?");
+        : result(data, "clarify", contextual && manifest.landmarks.length ? manifest.landmarks.map((p) => p.label).join(" or ") + "?" : "Choose a named target from this case.");
     }
-    const orbit = phrase.match(/^rotate (?:(left|right) (\d+)(?: degrees?)?|(\d+)(?: degrees?)? (left|right))$/);
-    if (orbit) {
-      const degrees = Number(orbit[2] ?? orbit[3]);
-      if (degrees < 1 || degrees > 180) return result(data, "unsupported", "Choose an angle from 1 to 180 degrees.");
+    if (/^rotate\b/.test(text)) {
+      const orbit = text.match(/^rotate (?:(left|right) (.+)|(.+) (left|right))$/);
+      const degrees = orbit && quantity((orbit[2] ?? orbit[3]).replace(/(?: |(?<=[0-9]))degrees?$/, ""), 180);
+      if (!orbit || !degrees) return result(data, "unsupported", angleHint);
       const direction = (orbit[1] ?? orbit[4]) === "left" ? -1 : 1;
       return apply(data, { ...view, camera: rotate(view.camera, degrees * direction) }, "3D view rotated.");
     }
-    const step = phrase.match(/^(?:go to (?:the )?)?(next|previous|back)(?: ([\da-z]+))? slices?$/);
-    if (step) {
-      const count = step[2] ?? "one";
-      const amount = /^\d+$/.test(count) ? Number(count) : numberWords.indexOf(count) + 1;
-      if (amount >= 1 && amount <= 100) {
-        const index = sliceIds.indexOf(view.sop_instance_uid) + (step[1] === "next" ? amount : -amount);
-        return act(data, { type: "SET_SLICE", sop_instance_uid: sliceIds[Math.max(0, Math.min(index, sliceIds.length - 1))] });
-      }
+    if (/^(?:go to (?:the )?)?(?:next|previous|back)\b/.test(text)) {
+      const step = text.match(/^(?:go to (?:the )?)?(next|previous|back)(?: (.+))? slices?$/);
+      const amount = step && quantity(step[2] ?? "one", 100);
+      if (!step || !amount) return result(data, "unsupported", stepHint);
+      const index = sliceIds.indexOf(view.sop_instance_uid) + (step[1] === "next" ? amount : -amount);
+      return act(data, { type: "SET_SLICE", sop_instance_uid: sliceIds[Math.max(0, Math.min(index, sliceIds.length - 1))] });
     }
-    const window = phrase.match(/^use (?:the )?(.+) window$/);
-    if (window) return act(data, { type: "SET_WINDOW", preset_id: window[1].replace(/ /g, "-") });
-    const open = phrase.match(/^(?:open|restore) (?:saved )?(?:reference|report entry) #?(\d+)$/);
-    if (open) return restore(data, data.references[Number(open[1]) - 1]);
-    return result(data, "unsupported", "Try showing Alpha, rotating right 30 degrees, or saving this view.");
+    const window = text.match(/^use (?:the )?(.+) window$/);
+    if (window && !strayHyphen.test(window[1])) return act(data, { type: "SET_WINDOW", preset_id: window[1] });
+    if (/^(?:open|restore)\b/.test(text)) {
+      const number = referenceNumber(text);
+      return number ? restore(data, data.references[number - 1]) : result(data, "unsupported", entryHint);
+    }
+    if (/^(?:save|add)\b/.test(text)) return result(data, "clarify", noteHint);
+    if (/^(?:show|find|jump|select)\b/.test(text)) return result(data, "clarify", "Choose a named target from this case.");
+    if (/^use\b/.test(text)) return result(data, "clarify", "Choose a display preset from this case.");
+    return result(data, "unsupported", help);
   }
 
   return {
-    createSession: async () => reset().session,
-    getSession: async () => read().session,
-    sendCommand: async (request) => mutate(request, (data) => command(data, request)),
-    sendAction: async (request) => mutate(request, (data) => act(data, request.action)),
-    getReport: async () => ({ entries: read().references.map(({ entry }) => entry) }),
+    createSession: async () => bind(reset()),
+    getSession: async () => bind(read()),
+    sendCommand: (request, sessionId) => mutate(commandsPath, request, command, sessionId),
+    sendAction: (request, sessionId) => mutate(actionsPath, request, (data, body) => act(data, body.action), sessionId),
+    getReport: async (sessionId = boundId()) => ({ entries: read(sessionId).references.map(({ entry }) => entry) }),
   };
 }

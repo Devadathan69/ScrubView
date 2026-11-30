@@ -32,6 +32,8 @@ export async function checkCommands(page, live, state, manifest) {
     document.querySelector(".case-context div:last-child dd").textContent === "0");
   const field = page.getByRole("textbox", { name: "Command text" });
   const refs = [], times = [];
+  const submitted = new Set(live ? [] : await page.evaluate(() =>
+    Object.keys(JSON.parse(sessionStorage.getItem("scrubview-starter-v1")).requests)));
   for (const [transcript, intent, arg] of corpus) {
     const before = await state();
     let expected = structuredClone(before.view);
@@ -65,11 +67,26 @@ export async function checkCommands(page, live, state, manifest) {
       case "open": expected = structuredClone(refs[arg - 1].view); break;
     }
     await field.fill(transcript);
-    const pending = live && page.waitForResponse((r) => r.url().endsWith("/api/session/commands"));
+    const pending = live && page.waitForResponse((r) => r.url().endsWith("/api/session/commands") &&
+      r.request().postDataJSON()?.transcript === transcript);
     const start = performance.now();
     await field.press("Enter");
-    const response = pending ? await (await pending).json() : await page.evaluate(() =>
-      Object.values(JSON.parse(sessionStorage.getItem("scrubview-starter-v1")).requests).at(-1).output);
+    let id, response;
+    if (pending) {
+      const result = await pending;
+      id = result.request().postDataJSON().command_id;
+      response = await result.json();
+    } else {
+      const fresh = await page.waitForFunction((previous) => {
+        const requests = JSON.parse(sessionStorage.getItem("scrubview-starter-v1")).requests;
+        const key = Object.keys(requests).find((k) => !previous.includes(k));
+        return key && [key, requests[key].output];
+      }, [...submitted]);
+      [id, response] = await fresh.jsonValue();
+      await fresh.dispose();
+    }
+    assert.ok(id && !submitted.has(id), `Fresh submission for ${transcript}`);
+    submitted.add(id);
     const status = ["clarify", "unsupported"].includes(intent) ? intent : "applied";
     assert.equal(response.status, status, transcript);
     assert.equal(response.revision, before.revision + Number(status === "applied"), transcript);
