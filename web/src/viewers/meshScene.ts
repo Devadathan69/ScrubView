@@ -102,44 +102,68 @@ export async function createScene(element: HTMLDivElement, marker: HTMLSpanEleme
     return { ...pose(), position: offset.setLength(distance).add(center).toArray(), target: center.toArray() };
   }
 
-  let dragging = false;
+  let gesturing = false;
   let changed = false;
-  let start: [number, number] | null = null;
+  let pointerStart: [number, number] | null = null;
   let moved = false;
+  let wheelTimer: number | undefined;
   const capture = { capture: true, signal: lifetime };
   canvas.addEventListener("pointerdown", (event) => {
     if (!bindings.interactive()) { event.stopImmediatePropagation(); return; }
-    start = [event.clientX, event.clientY];
-    moved = false;
+    clearTimeout(wheelTimer);
+    if (!pointerStart) {
+      pointerStart = [event.clientX, event.clientY];
+      moved = false;
+    }
   }, capture);
   canvas.addEventListener("pointermove", (event) => {
-    if (start && Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 3) moved = true;
+    if (pointerStart && Math.hypot(event.clientX - pointerStart[0], event.clientY - pointerStart[1]) > 3) moved = true;
   }, capture);
   canvas.addEventListener("wheel", (event) => {
-    if (!bindings.interactive()) { event.preventDefault(); event.stopImmediatePropagation(); }
+    if (pointerStart || !bindings.interactive()) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, { ...capture, passive: false });
+  function finishGesture() {
+    if (!gesturing) return;
+    gesturing = false;
+    bindings.gesture(false);
+    if (changed) { moved = true; bindings.act({ type: "SET_CAMERA", camera: pose() }); }
+  }
   function bindOrbit() {
     const orbit = new OrbitControls(camera, canvas);
     orbit.enableDamping = false;
-    orbit.addEventListener("start", () => { dragging = true; changed = false; bindings.gesture(true); });
-    orbit.addEventListener("change", () => { if (dragging) changed = true; draw(); });
+    orbit.addEventListener("start", () => {
+      // OrbitControls starts again when the touch count changes, without ending the gesture.
+      if (gesturing) return;
+      gesturing = true;
+      changed = false;
+      bindings.gesture(true);
+    });
+    orbit.addEventListener("change", () => { if (gesturing) changed = true; draw(); });
     orbit.addEventListener("end", () => {
-      dragging = false;
-      start = null;
-      bindings.gesture(false);
-      if (changed) { moved = true; bindings.act({ type: "SET_CAMERA", camera: pose() }); }
+      if (pointerStart) {
+        pointerStart = null;
+        finishGesture();
+      } else {
+        // Each wheel tick emits its own end; keep the capture lock between ticks.
+        clearTimeout(wheelTimer);
+        wheelTimer = window.setTimeout(finishGesture, 90);
+      }
     });
     return orbit;
   }
   controls = bindOrbit();
 
   const ray = new THREE.Raycaster();
+  const cameraPoint = new THREE.Vector3();
   canvas.addEventListener("click", (event) => {
-    if (moved || !bindings.interactive()) return;
+    if (gesturing || moved || !bindings.interactive()) return;
     const rect = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(2 * (event.clientX - rect.left) / rect.width - 1,
       1 - 2 * (event.clientY - rect.top) / rect.height), camera);
-    const hits = ray.intersectObjects(meshes.filter((mesh) => mesh.visible), false);
+    const hits = ray.intersectObjects(meshes.filter((mesh) => mesh.visible), false).filter(({ point }) => {
+      const depth = -cameraPoint.copy(point).applyMatrix4(camera.matrixWorldInverse).z;
+      return depth >= camera.near && depth <= camera.far;
+    });
     // The translucent enclosing surface should still allow picking visible targets through it.
     const hit = hits.find((item) => item.object.name !== "body") ?? hits[0];
     if (!hit) return;
@@ -178,6 +202,7 @@ export async function createScene(element: HTMLDivElement, marker: HTMLSpanEleme
     display,
     fitOpeningCamera,
     dispose() {
+      clearTimeout(wheelTimer);
       observer.disconnect();
       controls.dispose();
       for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }

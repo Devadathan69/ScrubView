@@ -1,6 +1,6 @@
 # ScrubView imaging console
 
-From `web/` with Node.js 20.19+ or 22.12+:
+From `web/` with Node.js 22.13 or newer:
 
 ```sh
 npm ci
@@ -21,7 +21,7 @@ Mock API mode is the default. All 64 DICOM slices, the three surface meshes and 
 
 ## Live API
 
-Point FastAPI's `SCRUBVIEW_CASE_DIR` at this same `public/cases/demo-001` directory. Set `VITE_API_MODE=live` before starting Vite or building the bundle. Vite development and preview both proxy `/api` to port 8000. The root README includes the PowerShell commands. The browser reports a revision mismatch if the server loads a different fixture.
+FastAPI defaults to this same `public/cases/demo-001` directory. Set `VITE_API_MODE=live` before starting Vite or building the bundle. Vite development and preview both proxy `/api` to port 8000. The root README covers the live stack and local setup. The browser reports a revision mismatch if the server loads a different fixture.
 
 ## Geometry and assets
 

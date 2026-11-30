@@ -1,15 +1,22 @@
-import type { Ref } from "react";
+import { useState, type Ref } from "react";
 import { Icon } from "../Icon";
+import type { Session } from "../types";
 import { useViewer, type PanelProps } from "./useViewer";
 import type { createStack } from "./ctStack";
 
 const openStack: typeof createStack = async (...args) => (await import("./ctStack")).createStack(...args);
 
 export function CtPanel(props: PanelProps & { frameRef: Ref<HTMLDivElement> }) {
-  const { element, marker } = useViewer(props, openStack);
-  const { imaging, session: { view }, interactive, onAction } = props;
-  const index = imaging.sliceIds.indexOf(view.sop_instance_uid);
-  const window = imaging.windowPreset(view.ct_voi);
+  const [painted, setPainted] = useState<Session>();
+  const { element, marker } = useViewer({ ...props, onReady(session) {
+    setPainted(session);
+    props.onReady(session);
+  } }, openStack);
+  const { imaging, onAction } = props;
+  const view = painted === props.session ? painted.view : undefined;
+  const interactive = props.interactive && !!view;
+  const index = view ? imaging.sliceIds.indexOf(view.sop_instance_uid) : -1;
+  const preset = view && imaging.windowPreset(view.ct_voi);
   function step(delta: number) {
     onAction({ type: "SET_SLICE", sop_instance_uid: imaging.sliceIds[index + delta] });
   }
@@ -28,7 +35,7 @@ export function CtPanel(props: PanelProps & { frameRef: Ref<HTMLDivElement> }) {
         <span ref={marker} hidden className="reticle ct-marker" aria-label="CT selection" />
       </div>
       <div className="viewer-bottom">
-        <span>Slice {index + 1} / {imaging.slices.length}</span>
+        <span>Slice {view ? index + 1 : "—"} / {imaging.slices.length}</span>
         <div className="slice-actions">
           <button type="button" disabled={!interactive || index < 1} onClick={() => step(-1)}>Previous</button>
           <button type="button" disabled={!interactive || index + 1 >= imaging.slices.length} onClick={() => step(1)}>Next</button>
@@ -36,13 +43,13 @@ export function CtPanel(props: PanelProps & { frameRef: Ref<HTMLDivElement> }) {
       </div>
       <div className="viewer-bottom viewer-controls">
         <label>Window
-          <select aria-label="CT window" value={window?.id ?? ""} disabled={!interactive}
+          <select aria-label="CT window" value={preset?.id ?? ""} disabled={!interactive}
             onChange={(event) => onAction({ type: "SET_WINDOW", preset_id: event.target.value })}>
-            {!window && <option value="">Custom</option>}
+            {!preset && <option value="">{view ? "Custom" : "—"}</option>}
             {imaging.manifest.window_presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
           </select>
         </label>
-        <span>{view.ct_voi.lower} to {view.ct_voi.upper} HU</span>
+        <span>{view ? `${view.ct_voi.lower} to ${view.ct_voi.upper} HU` : "Window not confirmed"}</span>
       </div>
     </section>
   );

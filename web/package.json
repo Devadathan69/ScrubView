@@ -11,7 +11,7 @@
     "test:browser": "node tests/browser.mjs"
   },
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@cornerstonejs/core": "5.22.1",

@@ -129,7 +129,7 @@ export class ImagingCase {
 }
 
 export async function loadCase(): Promise<ImagingCase> {
-  const url = new URL("cases/demo-001/manifest.json", document.baseURI);
+  const url = new URL(`${import.meta.env.BASE_URL}cases/demo-001/manifest.json`, document.baseURI);
   const response = await fetch(url, { cache: "no-cache" });
   if (!response.ok) throw new Error(`Could not open the imaging manifest (HTTP ${response.status}).`);
   return new ImagingCase(await response.json(), url.href);
