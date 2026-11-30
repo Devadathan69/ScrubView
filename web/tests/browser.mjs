@@ -3,6 +3,8 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { createServer, preview } from "vite";
 import { checkCommands } from "./commands.mjs";
+import { verifyViewerRegressions } from "./viewer-regressions.mjs";
+import { verifySessionRecovery } from "./session-recovery.mjs";
 
 function closeTo(actual, expected, tolerance = 1e-6) {
   actual.forEach((n, i) => assert.ok(Math.abs(n - expected[i]) < tolerance, `${actual} differs from ${expected}`));
@@ -144,7 +146,10 @@ export async function verifyConsole(context, url) {
     const saved = (await state()).view;
     const savedAzimuth = await page.getByLabel("Camera azimuth").innerText();
     const snapshots = [await ct.screenshot(), await mesh.screenshot()];
-    await submit("Add this view to the report with the note " + note);
+    const [capture] = await Promise.all([
+      live ? page.waitForResponse((r) => r.url().endsWith("/api/session/commands")) : undefined,
+      submit("Add this view to the report with the note " + note),
+    ]);
     assert.equal(await page.locator(".reference-list p").innerText(), note);
     const card = page.locator(".reference-card").first();
     assert.equal(await card.locator("h3").innerText(), "Alpha");
@@ -165,6 +170,35 @@ export async function verifyConsole(context, url) {
     await wait(rev + 1);
     assert.equal((await state()).view.sop_instance_uid, manifest.slices[24].sop_instance_uid);
     assert.ok(await page.locator(".ct-marker").isHidden() && await page.locator(".mesh-marker").isVisible());
+    if (live) {
+      // Replay the actual browser request after navigating away. A lost response
+      // must not create a second reference or roll the live view back to Alpha.
+      const beforeRetry = await state();
+      const headers = { "X-ScrubView-Session": beforeRetry.session_id };
+      const retry = await page.request.post(capture.url(), { headers, data: capture.request().postDataJSON() });
+      assert.equal(retry.status(), 200);
+      assert.deepEqual(await retry.json(), await capture.json());
+      assert.deepEqual(await state(), beforeRetry);
+
+      // Simulate another console moving this session before this tab submits
+      // a note. The stale tab must repaint the latest view and keep its draft.
+      const other = await page.request.post(capture.url(), { headers, data: {
+        ...capture.request().postDataJSON(), command_id: crypto.randomUUID(), transcript: "Next slice",
+        expected_revision: beforeRetry.revision, rendered_revision: beforeRetry.revision,
+      } });
+      assert.equal((await other.json()).status, "applied");
+      const draft = "Add this view to the report with the note Stale tab";
+      await field.fill(draft);
+      const [conflict] = await Promise.all([
+        page.waitForResponse((r) => r.url() === capture.url()), field.press("Enter"),
+      ]);
+      assert.equal(conflict.status(), 409);
+      await page.waitForFunction((rev) => document.querySelector('.viewer-grid[aria-busy="false"]') &&
+        Number(document.querySelector(".case-context div:last-child dd").textContent) === rev &&
+        document.querySelector('[role="status"][data-kind="error"]'), beforeRetry.revision + 1);
+      assert.equal(await field.inputValue(), draft);
+      assert.deepEqual((await state()).report.entries.map((entry) => entry.note), [note]);
+    }
     await page.reload();
     await wait();
     assert.equal(await card.locator("img").getAttribute("src"), thumbnail);
@@ -288,6 +322,7 @@ export async function verifyConsole(context, url) {
       }
     }
     console.log("Workstation UI passed: note cards, 37-degree restore, initial model fit and six responsive widths.");
+    return live;
   } finally { await page.close(); }
 }
 
@@ -301,8 +336,19 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const browser = await chromium.launch({ channel: process.env.SCRUBVIEW_BROWSER_CHANNEL || undefined });
     try {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-      await verifyConsole(context, suppliedUrl || server.resolvedUrls.local[0]);
+      const browserOptions = { viewport: { width: 1440, height: 1000 } };
+      const url = suppliedUrl || server.resolvedUrls.local[0];
+      const context = await browser.newContext(browserOptions);
+      const live = await verifyConsole(context, url);
+      await context.close();
+      const viewers = await browser.newContext({ ...browserOptions, hasTouch: true });
+      await verifyViewerRegressions(viewers, url);
+      await viewers.close();
+      if (live) {
+        const recovery = await browser.newContext(browserOptions);
+        await verifySessionRecovery(recovery, url);
+        await recovery.close();
+      }
     } finally { await browser.close(); }
   } finally {
     if (development && server) await server.close();

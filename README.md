@@ -6,7 +6,7 @@ The browser displays a 64-slice synthetic CT series in Cornerstone and the corre
 
 ## Run the live console
 
-From the repository root, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to a generated hex password (for example, `openssl rand -hex 32`). Run `docker compose up --build -d` and open http://127.0.0.1:8080 . Caddy serves the browser and forwards `/api` to FastAPI on the same origin. PostgreSQL keeps sessions, committed commands and saved references across restarts. See `docs/deployment.md` for HTTPS and volume management.
+From the repository root, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to a generated hex password (for example, `openssl rand -hex 32`). Run `docker compose up --build --wait` and open http://127.0.0.1:8080/ in your browser. Caddy serves the browser and forwards `/api` to FastAPI on the same origin. PostgreSQL keeps sessions, committed commands and saved references across restarts. See `docs/deployment.md` for HTTPS and volume management.
 
 1. Dictate **Show target Alpha** with Wispr Flow into the command field, then press Enter.
 2. Submit **Rotate right 30 degrees**.
@@ -39,7 +39,9 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
 ```
 
-API docs: http://127.0.0.1:8000/docs . The API reads the shipped imaging manifest by default. Set `SCRUBVIEW_CASE_DIR` to a directory containing another `manifest.json` to change it. The independent three-plane test case lives in `api/tests/fixtures/demo-001/`.
+API docs: http://127.0.0.1:8000/docs
+
+The API reads the shipped imaging manifest by default. Set `SCRUBVIEW_CASE_DIR` to a directory containing another `manifest.json` to change it. The independent three-plane test case lives in `api/tests/fixtures/demo-001/`.
 
 The parser handles named targets, slice offsets, orbits, window presets, report capture and numbered restore locally. To opt into the server-side Responses API for other phrasing, configure `SCRUBVIEW_MODEL_ENABLED`, `SCRUBVIEW_MODEL` and `OPENAI_API_KEY` as described in `docs/deployment.md`.
 

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { createApi, apiMode, SessionMissingError } from "./api";
+import { createApi, apiMode, RequestRejectedError, sessionChanged, SessionMissingError } from "./api";
 import { loadCase, type ImagingCase } from "./fixture";
 import { Icon } from "./Icon";
-import { ReportPanel } from "./ReportPanel";
+import { ReportPanel, type ReportStatus } from "./ReportPanel";
 import { ctThumbnail, useReportPreviews } from "./reportPreviews";
 import type {
+  ActionRequest,
   Camera,
-  MutationContext,
+  CommandRequest,
   MutationResult,
   ReportEntry,
   ScrubViewApi,
@@ -21,21 +22,40 @@ const examples = ["Show target Alpha", "Rotate right 30 degrees", "Add this view
 const notePrompt = "Add this view to the report with the note ";
 type Pane = "ct" | "mesh";
 type Notice = { text: string; kind: "idle" | "success" | "clarify" | "error" };
+type Resources = { imaging: ImagingCase; api: ScrubViewApi };
+type Operation = { transcript: string } | { action: ViewAction };
+type Submission = { source: Session; request: CommandRequest | ActionRequest; draft?: string };
+type OpenMode = "resume" | "new" | "replacement";
 
 function messageFrom(error: unknown) {
   return error instanceof Error ? error.message : "The workspace could not load.";
 }
 
+function matchesAssets(session: Session, imaging: ImagingCase) {
+  return session.view.asset_revision === imaging.manifest.asset_revision && session.view.case_id === imaging.manifest.case_id;
+}
+
+function readManifest() {
+  let timeout: number;
+  return Promise.race([loadCase(), new Promise<never>((_, reject) => {
+    timeout = window.setTimeout(() => reject(new Error("The imaging manifest took too long to load.")), 15000);
+  })]).finally(() => clearTimeout(timeout));
+}
+
 export function App() {
   const [session, setSession] = useState<Session>();
   const [entries, setEntries] = useState<ReportEntry[]>([]);
-  const { previews, remember, clearPreviews } = useReportPreviews();
-  const [restoredEntry, setRestoredEntry] = useState<ReportEntry>();
+  const [reportStatus, setReportStatus] = useState<ReportStatus>("closed");
+  const reportRead = useRef(0);
+  const { previews, remember, selectSession, clearPreviews } = useReportPreviews(session?.session_id);
+  const [restoredId, setRestoredId] = useState<string>();
   const ctFrame = useRef<HTMLDivElement>(null);
   const commandField = useRef<HTMLTextAreaElement>(null);
-  const resources = useRef<{ imaging: ImagingCase; api: ScrubViewApi } | null>(null);
+  const resources = useRef<Resources | null>(null);
   const current = useRef<Session | undefined>(undefined);
+  const generation = useRef(0);
   const panels = useRef({ ct: false, mesh: false });
+  const lastPainted = useRef<Session | undefined>(undefined);
   const openingCamera = useRef<Camera | undefined>(undefined);
   const [fitOpening, setFitOpening] = useState(false);
   const locked = useRef(false);
@@ -46,9 +66,13 @@ export function App() {
   const [attempt, setAttempt] = useState(0);
   const [command, setCommand] = useState("");
   const [busy, setBusy] = useState(true);
+  const [uncertain, setUncertain] = useState<Submission>();
+  const pending = useRef<Submission | undefined>(undefined);
+  const [needsSync, setNeedsSync] = useState(false);
   const [notice, setNotice] = useState<Notice>({ text: "Opening the demo case.", kind: "idle" });
 
-  function commit(next: Session, restored?: ReportEntry, opening = false) {
+  function commit(next: Session, restored?: string, opening = false) {
+    if (current.current?.session_id === next.session_id && current.current.revision > next.revision) return;
     current.current = next;
     panels.current = { ct: false, mesh: false };
     openingCamera.current = undefined;
@@ -57,7 +81,7 @@ export function App() {
     setGestureOwner(null);
     setPanelError("");
     setRendered(undefined);
-    setRestoredEntry(restored);
+    setRestoredId(restored);
     setSession(next);
   }
 
@@ -65,7 +89,10 @@ export function App() {
     if (current.current !== token) return;
     if (pane === "mesh") openingCamera.current = camera;
     panels.current[pane] = true;
-    if (panels.current.ct && panels.current.mesh) setRendered(token);
+    if (panels.current.ct && panels.current.mesh) {
+      lastPainted.current = token;
+      setRendered(token);
+    }
   }
 
   function viewerFailed(pane: Pane, token: Session, message: string) {
@@ -75,104 +102,217 @@ export function App() {
     setPanelError((pane === "ct" ? "CT" : "3D") + " viewer: " + message);
   }
 
-  async function load(newSession = false) {
-    if (locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    try {
-      if (!resources.current) {
-        const imaging = await loadCase();
-        resources.current = { imaging, api: createApi(imaging) };
-      }
-      const { api } = resources.current;
-      const next = newSession ? await api.createSession() : await api.getSession().catch((error: unknown) => {
-        if (error instanceof SessionMissingError) return api.createSession();
-        throw error;
-      });
-      commit(next, undefined, next.revision === 0);
-      if (newSession) {
-        clearPreviews();
-        setCommand("");
-      }
-      setEntries([]);
-      setEntries((await api.getReport()).entries);
-      setNotice({ text: "Ready for a command.", kind: "idle" });
-    } catch (error) {
-      setNotice({ text: messageFrom(error), kind: "error" });
-    } finally {
+  function setPending(submission?: Submission) {
+    pending.current = submission;
+    setUncertain(submission);
+  }
+
+  function clearWorkspace() {
+    current.current = undefined;
+    panels.current = { ct: false, mesh: false };
+    lastPainted.current = openingCamera.current = undefined;
+    gesture.current = null;
+    setGestureOwner(null);
+    setSession(undefined);
+    setRendered(undefined);
+    setFitOpening(false);
+    setRestoredId(undefined);
+    setPanelError("");
+    setNeedsSync(false);
+    setPending();
+    setCommand("");
+    setEntries([]);
+    setReportStatus("closed");
+    clearPreviews();
+  }
+
+  function changed(recover: boolean) {
+    if (recover) {
+      void load("replacement");
+    } else {
+      // Even a replacement can disappear during recovery. Leave an explicit retry
+      // instead of looping on a broken session/report endpoint.
+      generation.current++;
+      clearWorkspace();
       locked.current = false;
       setBusy(false);
+      setNotice({ text: "The demo session changed again. Retry to open the current demo.", kind: "error" });
+    }
+  }
+
+  async function refreshReport(api: ScrubViewApi, id: string, recover = true) {
+    const scope = generation.current;
+    const ticket = ++reportRead.current;
+    const active = () => scope === generation.current && ticket === reportRead.current && current.current?.session_id === id;
+    setReportStatus("loading");
+    try {
+      const report = await api.getReport(id);
+      if (active()) {
+        setEntries(report.entries);
+        setReportStatus("ready");
+      }
+    } catch (error) {
+      if (!active()) return;
+      if (sessionChanged(error)) changed(recover);
+      else setReportStatus("unavailable");
+    }
+  }
+
+  async function load(mode: OpenMode = "resume") {
+    if (locked.current && mode !== "replacement") return;
+    const scope = ++generation.current;
+    locked.current = true;
+    setBusy(true);
+    if (mode !== "resume") clearWorkspace();
+    setNotice({ text: mode === "replacement" ? "Opening the current demo session…" : "Opening the demo case.", kind: "idle" });
+    try {
+      // Always revalidate the manifest on open/retry, including after a version mismatch.
+      const imaging = await readManifest();
+      if (scope !== generation.current) return;
+      const api = createApi(imaging);
+      const next = mode === "new" ? await api.createSession() : await api.getSession().catch((error: unknown) => {
+        if (error instanceof SessionMissingError && scope === generation.current) {
+          clearWorkspace();
+          return api.createSession();
+        }
+        throw error;
+      });
+      if (scope !== generation.current) return;
+      if (current.current && current.current.session_id !== next.session_id) clearWorkspace();
+      if (current.current && next.revision < current.current.revision) throw new Error("The API returned an older revision of this demo. Retry to refresh it.");
+      resources.current = { imaging, api };
+      selectSession(next.session_id);
+      commit(next, undefined, next.revision === 0);
+      setNeedsSync(false);
+      setNotice({ text: mode === "replacement" ? "Demo session changed. Review the current view before submitting a command." : "Ready for a command.", kind: "idle" });
+      void refreshReport(api, next.session_id, mode !== "replacement");
+    } catch (error) {
+      if (scope !== generation.current) return;
+      if (sessionChanged(error)) changed(mode !== "replacement");
+      else {
+        setNeedsSync(Boolean(current.current));
+        setNotice({ text: messageFrom(error), kind: "error" });
+      }
+    } finally {
+      if (scope === generation.current) {
+        locked.current = false;
+        setBusy(false);
+      }
     }
   }
 
   useEffect(() => {
     void load();
+    return () => { generation.current++; locked.current = false; };
   }, []);
 
   const imaging = resources.current?.imaging;
-  const sameAssets = session && session.view.asset_revision === imaging?.manifest.asset_revision &&
-    session.view.case_id === imaging?.manifest.case_id;
-  const settled = Boolean(sameAssets && session === rendered && !fitOpening && !busy && !panelError);
+  const sameAssets = session && imaging && matchesAssets(session, imaging);
+  const settled = Boolean(sameAssets && session === rendered && !fitOpening && !busy && !panelError && !uncertain && !needsSync);
   const ready = settled && gestureOwner === null;
+  const canRecoverView = Boolean(sameAssets && panelError && !busy && !uncertain && !needsSync && !gestureOwner);
 
   useEffect(() => {
-    if (restoredEntry && rendered && rendered === session && imaging) {
-      remember(restoredEntry, rendered.view, imaging, ctThumbnail(ctFrame.current));
+    if (restoredId && rendered && rendered === session && rendered === current.current && imaging) {
+      remember(restoredId, rendered, imaging, ctThumbnail(ctFrame.current));
     }
-  }, [restoredEntry, rendered, session, imaging, remember]);
+  }, [restoredId, rendered, session, imaging, remember]);
 
-  async function mutate(operation: (context: MutationContext) => Promise<MutationResult>, restoreEntry?: ReportEntry) {
-    const displayed = current.current;
-    if (locked.current || gesture.current || !panels.current.ct || !panels.current.mesh || !displayed) return;
+  async function execute(submission: Submission, replay = false) {
+    const { source, request, draft } = submission;
+    const { api, imaging } = resources.current!;
+    const scope = generation.current;
+    if (locked.current || current.current?.session_id !== source.session_id) return;
     locked.current = true;
     setBusy(true);
-    const api = resources.current!.api;
     try {
-      const response = await operation({
-        command_id: crypto.randomUUID(),
-        expected_revision: displayed.revision,
-        rendered_revision: displayed.revision,
-      });
-      if (current.current !== displayed || response.revision < displayed.revision) return;
-      const captured = response.status === "applied" && response.evidence_id;
-      const { sop_instance_uid, ct_voi } = displayed.view;
-      const sameImage = response.view.sop_instance_uid === sop_instance_uid &&
-        response.view.ct_voi.lower === ct_voi.lower && response.view.ct_voi.upper === ct_voi.upper;
-      const thumbnail = captured && sameImage ? ctThumbnail(ctFrame.current) : undefined;
-      // A rejected manual gesture can leave a local camera ahead of the server.
-      commit({ revision: response.revision, view: response.view }, response.status === "applied" ? restoreEntry : undefined);
+      let response: MutationResult;
+      try {
+        response = "transcript" in request ? await api.sendCommand(request, source.session_id) : await api.sendAction(request, source.session_id);
+      } catch (error) {
+        if (scope !== generation.current) return;
+        if (sessionChanged(error)) { changed(true); return; }
+        // A 4xx rejection is definite. A timeout, 5xx, or unreadable receipt may
+        // follow a commit. Keep this exact request and prevent any intervening writes.
+        const unknown = !(error instanceof RequestRejectedError);
+        setPending(unknown ? submission : undefined);
+        commit({ ...current.current! }); // Undo any unconfirmed local camera gesture.
+        setNotice({ text: unknown ? "Command outcome unknown. Retry the original command to confirm it." : messageFrom(error), kind: "error" });
+        return;
+      }
+      if (scope !== generation.current) return;
+      if (response.session_id !== source.session_id) { changed(true); return; }
+
+      // The mutation is settled. A subsequent read failure must never resubmit it.
+      setPending();
+      const applied = response.status === "applied";
+      if (applied && draft !== undefined) setCommand((value) => value === draft ? "" : value);
+      const next = { session_id: response.session_id, revision: response.revision, view: response.view };
+      const restored = applied ? response.restored_evidence_id ?? ("action" in request && request.action.type === "OPEN_REFERENCE" ? request.action.evidence_id : undefined) : undefined;
+      if (applied && response.evidence_id) {
+        const painted = lastPainted.current;
+        const thumbnail = panels.current.ct && panels.current.mesh && source.session_id === painted?.session_id &&
+          source.revision === painted.revision ? ctThumbnail(ctFrame.current) : undefined;
+        remember(response.evidence_id, source, imaging, thumbnail);
+      }
+      const revisionFloor = current.current!.revision;
+      const older = next.revision < revisionFloor;
+      if (!older) commit(next, restored);
       setNotice({
         text: response.message,
-        kind: response.status === "applied" ? "success" : response.status === "clarify" ? "clarify" : "error",
+        kind: applied ? "success" : response.status === "clarify" ? "clarify" : "error",
       });
-      if (response.evidence_id || response.status === "conflict") {
-        const report = await api.getReport();
-        setEntries(report.entries);
-        const entry = captured && report.entries.find((item) => item.evidence_id === captured);
-        if (entry) remember(entry, response.view, resources.current!.imaging, thumbnail);
+      if (response.evidence_id || response.status === "conflict" || (restored && !entries.some((entry) => entry.evidence_id === restored))) {
+        void refreshReport(api, source.session_id);
       }
-      return response;
-    } catch (error) {
-      // The server may have committed before the connection failed. Re-read both
-      // resources and reapply the canonical camera after an interrupted gesture.
-      const recovered = await api.getSession().catch(() => displayed);
-      commit({ revision: recovered.revision, view: recovered.view });
-      await api.getReport().then((report) => setEntries(report.entries)).catch(() => {});
-      setNotice({ text: messageFrom(error), kind: "error" });
+      if (replay || older) {
+        // A replay returns the original receipt, even if another tab has since
+        // navigated. Verify the current view before enabling more commands.
+        try {
+          const latest = await api.getSession();
+          if (scope !== generation.current) return;
+          if (latest.session_id !== source.session_id) { changed(true); return; }
+          if (latest.revision < Math.max(revisionFloor, next.revision)) throw new Error("The API returned an older revision.");
+          if (latest.revision > next.revision) {
+            commit(latest);
+            setNotice({ text: `${response.message} Showing the latest view.`, kind: applied ? "success" : "error" });
+          }
+        } catch (error) {
+          if (scope !== generation.current) return;
+          if (sessionChanged(error)) { changed(true); return; }
+          setNeedsSync(true);
+          setNotice({ text: `${response.message} Could not refresh the current view.`, kind: "error" });
+        }
+      }
     } finally {
-      locked.current = false;
-      setBusy(false);
+      if (scope === generation.current) {
+        locked.current = false;
+        setBusy(false);
+      }
     }
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function mutate(operation: Operation, draft?: string) {
+    const source = current.current;
+    if (!source || !resources.current || !matchesAssets(source, resources.current.imaging) || locked.current ||
+        pending.current || needsSync || gesture.current) return;
+    const painted = panels.current.ct && panels.current.mesh && lastPainted.current === source;
+    const recovery = "action" in operation && operation.action.type === "OPEN_REFERENCE" && canRecoverView;
+    if (!painted && !recovery) return;
+    const request = { ...operation, command_id: crypto.randomUUID(), expected_revision: source.revision,
+      rendered_revision: painted ? source.revision : lastPainted.current?.revision ?? 0 };
+    void execute({ source, request, draft });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const transcript = command.trim();
-    if (!transcript || transcript === notePrompt.trim() || !ready) return;
-    const response = await sendText(transcript);
-    if (response?.status === "applied") {
-      setCommand((draft) => draft.trim() === transcript ? "" : draft);
+    const transcript = command;
+    if (pending.current) {
+      if (pending.current.draft === transcript) void execute(pending.current, true);
+      return;
     }
+    if (!transcript.trim() || transcript.trim() === notePrompt.trim() || !ready) return;
+    mutate({ transcript }, transcript);
   }
 
   function submitOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -182,7 +322,7 @@ export function App() {
   }
 
   function act(action: ViewAction) {
-    void mutate((context) => resources.current!.api.sendAction({ ...context, action }));
+    mutate({ action });
   }
 
   // Both panes have drawn the untouched starting revision. If its framing needs
@@ -195,7 +335,7 @@ export function App() {
   }, [fitOpening, busy, panelError, session, rendered]);
 
   function sendText(transcript: string) {
-    return mutate((context) => resources.current!.api.sendCommand({ ...context, transcript }));
+    mutate({ transcript });
   }
 
   function prepare(text: string) {
@@ -205,8 +345,7 @@ export function App() {
   }
 
   function restore(entry: ReportEntry) {
-    const action: ViewAction = { type: "OPEN_REFERENCE", evidence_id: entry.evidence_id };
-    void mutate((context) => resources.current!.api.sendAction({ ...context, action }), entry);
+    act({ type: "OPEN_REFERENCE", evidence_id: entry.evidence_id });
   }
 
   function paneProps(pane: Pane) {
@@ -229,10 +368,10 @@ export function App() {
   const targetName = imaging?.manifest.landmarks.find((landmark) => landmark.id === marker?.id)?.label;
   const mismatch = session && !sameAssets ? "Asset revision mismatch. The session and the local imaging files belong to different case versions." : "";
   const rendering = session && rendered !== session;
-  const statusText = mismatch || panelError || (rendering
-    ? (restoredEntry ? "Restoring saved view…" : "Rendering the linked view…")
+  const statusText = mismatch || panelError || (rendering && !uncertain && !needsSync
+    ? (restoredId ? "Restoring saved view…" : "Rendering the linked view…")
     : gestureOwner ? "Adjusting view…" : notice.text);
-  const statusKind = mismatch || panelError ? "error" : rendering || gestureOwner ? "idle" : notice.kind;
+  const statusKind = mismatch || panelError ? "error" : (rendering && !uncertain && !needsSync) || gestureOwner ? "idle" : notice.kind;
 
   return (
     <div className="app">
@@ -241,7 +380,7 @@ export function App() {
           <div className="brand"><span className="brand-icon"><Icon name="scan" /></span>ScrubView</div>
           <div className="header-actions">
             <span className="mode"><span aria-hidden="true" />{apiMode === "mock" ? "Mock API" : "Live API"}</span>
-            <button type="button" disabled={busy || gestureOwner !== null} onClick={() => void load(true)}>New demo</button>
+            <button type="button" disabled={busy || gestureOwner !== null} onClick={() => void load("new")}>New demo</button>
           </div>
         </div>
       </header>
@@ -254,7 +393,7 @@ export function App() {
           {session && (
             <dl className="case-context">
               <div><dt>Case</dt><dd>{session.view.case_id}</dd></div>
-              <div><dt>Target</dt><dd className="context-target" data-target={marker?.id}>{targetName ?? (marker ? "Selected point" : "—")}</dd></div>
+               <div><dt>{rendering ? "Pending target" : "Target"}</dt><dd className="context-target" data-target={marker?.id}>{targetName ?? (marker ? "Selected point" : "—")}</dd></div>
               {marker && <div><dt>LPS (mm)</dt><dd>{marker.lps_mm.map((n) => n.toFixed(1)).join(", ")}</dd></div>}
               <div><dt>Revision</dt><dd>{session.revision}</dd></div>
             </dl>
@@ -285,9 +424,11 @@ export function App() {
                 id="command-input"
                 aria-label="Command text"
                 aria-describedby="command-help"
-                rows={2}
-                placeholder="Show target Alpha"
-                value={command}
+                 rows={2}
+                 placeholder="Show target Alpha"
+                 value={command}
+                 disabled={!session}
+                 readOnly={Boolean(uncertain)}
                 onChange={(event) => setCommand(event.target.value)}
                 onKeyDown={submitOnEnter}
               />
@@ -303,13 +444,16 @@ export function App() {
             <p className={statusKind === "error" ? "notice notice-error" : "notice"} data-kind={statusKind} role="status" aria-atomic="true">
               {statusText}
             </p>
-            {panelError && <button type="button" onClick={() => {
-              commit({ ...session! });
+            {uncertain && <button type="button" disabled={busy} onClick={() => void execute(uncertain, true)}>Retry command</button>}
+            {needsSync && sameAssets && <button type="button" disabled={busy} onClick={() => void load()}>Retry current view</button>}
+            {panelError && !needsSync && !uncertain && <button type="button" disabled={busy} onClick={() => {
+              commit({ ...session! }, restoredId, fitOpening);
               setAttempt((value) => value + 1);
             }}>Retry viewers</button>}
           </section>
-          <ReportPanel entries={entries} view={session?.view} previews={previews} disabled={!ready}
-            restoredId={ready ? restoredEntry?.evidence_id : undefined}
+          <ReportPanel entries={entries} view={session?.view} previews={previews} status={reportStatus}
+            canPrepare={ready} canRestore={ready || canRecoverView} restoredId={ready ? restoredId : undefined}
+            onRetry={() => { if (session && resources.current) void refreshReport(resources.current.api, session.session_id); }}
             onRestore={restore} onPrepare={() => prepare(notePrompt)} />
         </div>
       </main>
