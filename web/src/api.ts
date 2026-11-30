@@ -1,4 +1,5 @@
-import { mockApi } from "./mock";
+import { createMockApi } from "./mock";
+import type { ImagingCase } from "./fixture";
 import type {
   ActionRequest,
   CommandRequest,
@@ -42,4 +43,4 @@ const liveApi: ScrubViewApi = {
 };
 
 export const apiMode = import.meta.env.VITE_API_MODE === "live" ? "live" : "mock";
-export const api = apiMode === "live" ? liveApi : mockApi;
+export const createApi = (imaging: ImagingCase) => apiMode === "live" ? liveApi : createMockApi(imaging);

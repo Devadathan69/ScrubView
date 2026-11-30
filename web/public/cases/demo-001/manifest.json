@@ -1,0 +1,656 @@
+{
+  "case_id": "demo-001",
+  "study_uid": "2.25.291361442385905916334256383284217672501",
+  "series_uid": "2.25.37296532602525865314472237083765055914",
+  "frame_of_reference_uid": "2.25.276224279543315316411312194019989927089",
+  "scene_origin_lps_mm": [
+    0,
+    0,
+    0
+  ],
+  "image_orientation_patient": [
+    1,
+    0,
+    0,
+    0,
+    1,
+    0
+  ],
+  "pixel_spacing_mm": [
+    1.2,
+    0.8
+  ],
+  "rows": 128,
+  "columns": 128,
+  "slices": [
+    {
+      "sop_instance_uid": "2.25.125004892314213456863733980597430286939",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -80.0
+      ],
+      "url": "./slices/001.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.77378197206092261873129843015513218854",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -77.5
+      ],
+      "url": "./slices/002.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.255466369997621960068283310543470577034",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -75.0
+      ],
+      "url": "./slices/003.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.218503281922954397895404872650879645240",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -72.5
+      ],
+      "url": "./slices/004.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.205096496575390376718731020653918040550",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -70.0
+      ],
+      "url": "./slices/005.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.128131391935632255912938436607010805668",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -67.5
+      ],
+      "url": "./slices/006.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.305868288067664128523760275501348986145",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -65.0
+      ],
+      "url": "./slices/007.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.204282405213486183912218633363362158635",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -62.5
+      ],
+      "url": "./slices/008.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.183177271822568089389017786542186313466",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -60.0
+      ],
+      "url": "./slices/009.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.191806309252149296506209759990921503852",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -57.5
+      ],
+      "url": "./slices/010.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.1288610837223884454784303451854818653",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -55.0
+      ],
+      "url": "./slices/011.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.189705848881766072338099703106719313567",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -52.5
+      ],
+      "url": "./slices/012.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.301186394162698208062756137297200465513",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -50.0
+      ],
+      "url": "./slices/013.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.319654070662337773272233289828018689564",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -47.5
+      ],
+      "url": "./slices/014.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.161137640694728659231147840342668011738",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -45.0
+      ],
+      "url": "./slices/015.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.199080512088912824175501041366840658597",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -42.5
+      ],
+      "url": "./slices/016.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.128624277921028603012728675852773432087",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -40.0
+      ],
+      "url": "./slices/017.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.32830108419346465230529046489639349004",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -37.5
+      ],
+      "url": "./slices/018.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.177565155543918725658965352335304551952",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -35.0
+      ],
+      "url": "./slices/019.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.85501326949223452751263001627466332428",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -32.5
+      ],
+      "url": "./slices/020.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.305965116465902126227196677389923182479",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -30.0
+      ],
+      "url": "./slices/021.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.188149233490615978453556179337037053113",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -27.5
+      ],
+      "url": "./slices/022.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.54433283083018204190551002553888054071",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -25.0
+      ],
+      "url": "./slices/023.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.169580066930446691930154793136627293534",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -22.5
+      ],
+      "url": "./slices/024.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.285720153677254221859861565592436914624",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -20.0
+      ],
+      "url": "./slices/025.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.99850664977173265085076488154934069774",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -17.5
+      ],
+      "url": "./slices/026.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.88185409086175926187987258551152473300",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -15.0
+      ],
+      "url": "./slices/027.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.182567663405076701673440083966125248849",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -12.5
+      ],
+      "url": "./slices/028.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.270431952087724941099448085786081112519",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -10.0
+      ],
+      "url": "./slices/029.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.232868228338261353191231052298251510357",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -7.5
+      ],
+      "url": "./slices/030.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.338688654153537076194616486102417076918",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -5.0
+      ],
+      "url": "./slices/031.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.68903656539976670551807162607930722162",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        -2.5
+      ],
+      "url": "./slices/032.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.38068394964161055457042942020143625478",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        0.0
+      ],
+      "url": "./slices/033.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.94743096527022819628705478582115648206",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        2.5
+      ],
+      "url": "./slices/034.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.273458582358422347801913067588950608794",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        5.0
+      ],
+      "url": "./slices/035.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.330941084261338730108022257436149832880",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        7.5
+      ],
+      "url": "./slices/036.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.330128165007494561069382325103377061911",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        10.0
+      ],
+      "url": "./slices/037.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.214109442908980946291810541052531280307",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        12.5
+      ],
+      "url": "./slices/038.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.244564773130561755651955784954955756400",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        15.0
+      ],
+      "url": "./slices/039.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.165458919741288562710640233339620732058",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        17.5
+      ],
+      "url": "./slices/040.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.99912510565345490196918504022744321761",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        20.0
+      ],
+      "url": "./slices/041.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.72189079648597702361499078159632878140",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        22.5
+      ],
+      "url": "./slices/042.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.139797460111322639449900397304964611954",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        25.0
+      ],
+      "url": "./slices/043.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.297132558200753420476834547864938801198",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        27.5
+      ],
+      "url": "./slices/044.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.115557486583313258048494334502102259921",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        30.0
+      ],
+      "url": "./slices/045.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.114796002544608726214887345348954339313",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        32.5
+      ],
+      "url": "./slices/046.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.274465896344990847697572559447861800358",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        35.0
+      ],
+      "url": "./slices/047.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.293003860902740917863808736935352790682",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        37.5
+      ],
+      "url": "./slices/048.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.7229162928112055391498970044738715506",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        40.0
+      ],
+      "url": "./slices/049.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.59923995768535643354856016749835299157",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        42.5
+      ],
+      "url": "./slices/050.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.21685942636273306142144282653486288110",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        45.0
+      ],
+      "url": "./slices/051.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.159749150972348534648491316664600944002",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        47.5
+      ],
+      "url": "./slices/052.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.186655513798958211321263104329317787854",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        50.0
+      ],
+      "url": "./slices/053.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.234935675027289486559316599509549740667",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        52.5
+      ],
+      "url": "./slices/054.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.245444336311073819221361413211764615081",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        55.0
+      ],
+      "url": "./slices/055.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.60623681194841356919966972043990594906",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        57.5
+      ],
+      "url": "./slices/056.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.141757520199543176049866455697374591701",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        60.0
+      ],
+      "url": "./slices/057.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.198538105578780531490173902140198097905",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        62.5
+      ],
+      "url": "./slices/058.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.190726790606586623890780393590995202304",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        65.0
+      ],
+      "url": "./slices/059.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.287060519648735318410416483155227946215",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        67.5
+      ],
+      "url": "./slices/060.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.322942533490463627194899995437267698848",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        70.0
+      ],
+      "url": "./slices/061.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.135824941445187502347289408677748436484",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        72.5
+      ],
+      "url": "./slices/062.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.143188852677111489903423977321922055639",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        75.0
+      ],
+      "url": "./slices/063.dcm"
+    },
+    {
+      "sop_instance_uid": "2.25.235943899183452883951198608517329540691",
+      "image_position_lps_mm": [
+        -51.2,
+        -76.8,
+        77.5
+      ],
+      "url": "./slices/064.dcm"
+    }
+  ],
+  "meshes": [
+    {
+      "id": "body",
+      "url": "./meshes/body.json"
+    },
+    {
+      "id": "alpha",
+      "url": "./meshes/alpha.json"
+    },
+    {
+      "id": "beta",
+      "url": "./meshes/beta.json"
+    }
+  ],
+  "landmarks": [
+    {
+      "id": "alpha",
+      "label": "Alpha",
+      "lps_mm": [
+        18.4,
+        -50.4,
+        10.0
+      ]
+    },
+    {
+      "id": "beta",
+      "label": "Beta",
+      "lps_mm": [
+        -20.8,
+        22.8,
+        -22.5
+      ]
+    }
+  ],
+  "window_presets": [
+    {
+      "id": "soft-tissue",
+      "label": "Soft tissue",
+      "voi": {
+        "lower": -160,
+        "upper": 240
+      }
+    },
+    {
+      "id": "wide",
+      "label": "Wide",
+      "voi": {
+        "lower": -1024,
+        "upper": 1024
+      }
+    }
+  ],
+  "asset_revision": "sha256:7cb7359e0ff38f6c8a6cd9fc019f2356fcbd39605086b35aded8cd0ab03310ad"
+}

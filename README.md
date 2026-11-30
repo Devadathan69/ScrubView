@@ -2,7 +2,7 @@
 
 ScrubView is a voice-first imaging console for a synthetic operating-room simulation. The project pairs a CT viewer and 3D model with report entries that restore the exact view a user saved. [idea.md](idea.md) contains the product spec, imaging coordinates, API contract, and work split.
 
-This starter includes a runnable browser mock and a FastAPI service with in-memory sessions. The imaging panels are placeholders driven by the same view state the real renderers will use. The shared manifest contains three synthetic slice planes and two landmarks. Its DICOM and mesh paths are reserved for the generated assets.
+The browser displays a 64-slice synthetic CT series in Cornerstone and the corresponding surfaces in Three.js. Both panels share patient-space coordinates. The generated case ships in `web/public/cases/demo-001/`. The browser mock and the FastAPI service implement the same command and report interface.
 
 ## Devadathan · Web and imaging
 
@@ -22,7 +22,7 @@ Open the Vite URL printed in the terminal. Mock mode runs on its own and keeps r
 4. “Show target Beta”
 5. Refresh and open the saved report entry to restore Alpha’s slice and camera.
 
-Build the browser with `npm run build`. Replace the placeholder views with the CT and 3D renderers as you generate the actual synthetic imaging assets.
+Build the browser with `npm run build` and serve it with `npm run preview`. See [the imaging README](web/README.md) for controls, asset regeneration and browser tests.
 
 ## Mathew · API and state
 
@@ -34,7 +34,7 @@ uv sync
 uv run uvicorn app.main:app --reload
 ```
 
-FastAPI serves interactive docs at <http://127.0.0.1:8000/docs>. It reads the starter manifest by default. Set `SCRUBVIEW_CASE_DIR` to a directory containing a compatible `manifest.json` to use another fixture.
+FastAPI serves interactive docs at <http://127.0.0.1:8000/docs>. Its default three-plane fixture supports backend tests. For the imaging console, set `SCRUBVIEW_CASE_DIR` to the absolute path of `web/public/cases/demo-001` before starting FastAPI.
 
 ```sh
 cd api
@@ -45,11 +45,20 @@ The starter handles view commands, saved-reference replay, stale revisions, and 
 
 ## Run both together
 
-Start the API on port 8000. In another terminal, run:
+Start the API on port 8000 with the generated case. From the repository root in PowerShell:
 
-```sh
+```powershell
+$env:SCRUBVIEW_CASE_DIR = (Resolve-Path web/public/cases/demo-001).Path
+cd api
+uv run uvicorn app.main:app --reload
+```
+
+In a second PowerShell terminal at the repository root:
+
+```powershell
 cd web
-VITE_API_MODE=live npm run dev
+$env:VITE_API_MODE = "live"
+npm run dev
 ```
 
 Vite proxies `/api` to the FastAPI process. Repeat the same show, rotate, save, and restore workflow against the live API. Both workstreams can use the default mock or real API as needed without sharing credentials or a deployment.
