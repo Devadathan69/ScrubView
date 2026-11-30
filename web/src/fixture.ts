@@ -53,6 +53,10 @@ export class ImagingCase {
   }
 
   assetUrl(path: string) {
+    // An open manifest must never follow a mutable slice or mesh URL after a deployment.
+    if (!/^(?:\.\/)?assets\/[0-9a-f]{64}\/(?:slices\/[\w-]+\.dcm|meshes\/[\w-]+\.json)$/.test(path)) {
+      throw new Error("The imaging manifest contains an asset URL that is not content-addressed.");
+    }
     return new URL(path, this.url).href;
   }
 

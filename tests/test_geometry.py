@@ -1,12 +1,14 @@
 """Checks on the published imaging assets, independent of the API."""
 
+import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 from pydicom import dcmread
 from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian
 
-from scripts.make_demo_case import CASE_DIR, asset_revision, generate
+from scripts.make_demo_case import CASE_DIR, TARGETS, asset_revision, generate
 
 
 def manifest():
@@ -27,6 +29,11 @@ def test_stack_pixels_and_patient_geometry():
         assert ds.file_meta.TransferSyntaxUID == ExplicitVRLittleEndian
         assert (ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID) == (
             case["study_uid"], case["series_uid"], case["frame_of_reference_uid"])
+        assert ds.Manufacturer == "ScrubView"
+        assert (ds.SeriesNumber, ds.AcquisitionNumber, ds.InstanceNumber) == (1, 1, k + 1)
+        for keyword in ("KVP", "PatientPosition", "PositionReferenceIndicator"):
+            assert ds[keyword].is_empty
+        assert ds.ImageLaterality == "U"
         assert list(ds.ImageOrientationPatient) == case["image_orientation_patient"]
         assert list(ds.ImagePositionPatient) == item["image_position_lps_mm"] == [-51.2, -76.8, -80 + k * 2.5]
         assert list(ds.PixelSpacing) == [1.2, 0.8]
@@ -73,3 +80,31 @@ def test_rebuild_matches_published_asset_revision(tmp_path):
     case = manifest()
     assert generate(tmp_path) == case
     assert asset_revision(CASE_DIR, case) == case["asset_revision"]
+
+
+def test_published_asset_urls_pin_the_bytes():
+    case = manifest()
+    paths = {Path("manifest.json")}
+    for group in ("slices", "meshes"):
+        for item in case[group]:
+            path = Path(item["url"])
+            digest = hashlib.sha256((CASE_DIR / path).read_bytes()).hexdigest()
+            assert path == Path("assets", digest, group, path.name)
+            paths.add(path)
+    assert {p.relative_to(CASE_DIR) for p in CASE_DIR.rglob("*") if p.is_file()} == paths
+
+
+def test_redeploy_never_reuses_old_urls_for_changed_pixels_or_meshes(tmp_path, monkeypatch):
+    old = generate(tmp_path)
+    # Move the fiducial and its surface without changing the demo SOP instance UIDs.
+    _, radii, hu = TARGETS["alpha"]
+    monkeypatch.setitem(TARGETS, "alpha", ((36, 22, 88), radii, hu))
+    new = generate(tmp_path)
+    assert new["asset_revision"] != old["asset_revision"]
+    for group in ("slices", "meshes"):
+        assert any(a["url"] != b["url"] for a, b in zip(old[group], new[group], strict=True))
+        for item in old[group]:
+            # An open tab may get a 404 if old assets were pruned, but never new bytes.
+            path = tmp_path / item["url"]
+            if path.exists():
+                assert path.read_bytes() == (CASE_DIR / item["url"]).read_bytes()

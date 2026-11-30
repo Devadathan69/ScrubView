@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
@@ -64,7 +65,13 @@ def write_slice(path, pixels, index, position, sop):
     ds.AccessionNumber, ds.ReferringPhysicianName = "", ""
     ds.StudyDescription, ds.SeriesDescription = "Synthetic training case", "Axial phantom"
     ds.Modality, ds.ImageType = "CT", ["DERIVED", "SECONDARY", "AXIAL"]
-    ds.SeriesNumber, ds.InstanceNumber = 1, index + 1
+    ds.Manufacturer = "ScrubView"
+    ds.SeriesNumber, ds.AcquisitionNumber, ds.InstanceNumber = 1, 1, index + 1
+    # Required elements with no physical tube, patient pose or anatomical reference.
+    ds.KVP = ""
+    ds.PatientPosition = ""
+    ds.PositionReferenceIndicator = ""
+    ds.ImageLaterality = "U"  # The phantom is unpaired.
     ds.ImageOrientationPatient = ORIENTATION.tolist()
     ds.ImagePositionPatient = position
     ds.PixelSpacing = list(SPACING[1:])
@@ -102,9 +109,17 @@ def asset_revision(directory, manifest):
     return "sha256:" + digest.hexdigest()
 
 
+def publish_asset(directory, source, group):
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    url = f"./assets/{digest}/{group}/{source.name}"
+    destination = directory / url
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source.replace(destination)
+    return url
+
+
 def generate(directory=CASE_DIR):
-    (directory / "slices").mkdir(parents=True, exist_ok=True)
-    (directory / "meshes").mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
     volume, masks = make_phantom()
     manifest = {
         "case_id": "demo-001", "study_uid": uid("study"), "series_uid": uid("series"),
@@ -118,18 +133,25 @@ def generate(directory=CASE_DIR):
             {"id": "wide", "label": "Wide", "voi": {"lower": -1024, "upper": 1024}},
         ],
     }
-    for index, pixels in enumerate(volume):
-        url = f"./slices/{index + 1:03d}.dcm"
-        position = voxel_to_lps([index, 0, 0]).tolist()
-        sop = uid(f"slice-{index + 1}")
-        write_slice(directory / url, pixels, index, position, sop)
-        manifest["slices"].append({"sop_instance_uid": sop, "image_position_lps_mm": position, "url": url})
-    for name, mask in masks.items():
-        url = f"./meshes/{name}.json"
-        write_mesh(directory / url, mask)
-        manifest["meshes"].append({"id": name, "url": url})
-    manifest["asset_revision"] = asset_revision(directory, manifest)
-    (directory / "manifest.json").write_bytes((json.dumps(manifest, indent=2) + "\n").encode())
+    # Publish complete files by content hash first, then switch the fixed manifest atomically.
+    with TemporaryDirectory(dir=directory, prefix=".build-") as tmp:
+        staging = Path(tmp)
+        for index, pixels in enumerate(volume):
+            file = staging / f"{index + 1:03d}.dcm"
+            position = voxel_to_lps([index, 0, 0]).tolist()
+            sop = uid(f"slice-{index + 1}")
+            write_slice(file, pixels, index, position, sop)
+            url = publish_asset(directory, file, "slices")
+            manifest["slices"].append({"sop_instance_uid": sop, "image_position_lps_mm": position, "url": url})
+        for name, mask in masks.items():
+            file = staging / f"{name}.json"
+            write_mesh(file, mask)
+            url = publish_asset(directory, file, "meshes")
+            manifest["meshes"].append({"id": name, "url": url})
+        manifest["asset_revision"] = asset_revision(directory, manifest)
+        index_file = staging / "manifest.json"
+        index_file.write_bytes((json.dumps(manifest, indent=2) + "\n").encode())
+        index_file.replace(directory / "manifest.json")
     return manifest
 
 
