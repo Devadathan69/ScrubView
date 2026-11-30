@@ -54,3 +54,5 @@ SCRUBVIEW_TEST_DATABASE_URL='postgresql+psycopg://scrubview@127.0.0.1:5432/scrub
 ```
 
 Each mutation carries a command ID, expected revision and rendered revision. An identical retry receives its original result; a conflicting ID or stale submission returns HTTP 409 with the current view. The browser also sends the public `session_id` as `X-ScrubView-Session` on mutations and report reads: if another tab replaced its cookie, HTTP 412 requires it to reload before submitting. Captures require both panels to have acknowledged the revision. The view, command outcome and reference commit in one database transaction. A restore checks the case asset revision, frame, series and slice UID.
+
+`docs/verification.md` records the labeled browser replay results and commands to reproduce them.

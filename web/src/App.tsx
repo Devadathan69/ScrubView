@@ -24,7 +24,7 @@ type Pane = "ct" | "mesh";
 type Notice = { text: string; kind: "idle" | "success" | "clarify" | "error" };
 type Resources = { imaging: ImagingCase; api: ScrubViewApi };
 type Operation = { transcript: string } | { action: ViewAction };
-type Submission = { source: Session; request: CommandRequest | ActionRequest; draft?: string };
+type Submission = { source: Session; request: CommandRequest | ActionRequest; draft?: string; restartViewers: boolean };
 type OpenMode = "resume" | "new" | "replacement";
 
 function messageFrom(error: unknown) {
@@ -53,6 +53,8 @@ export function App() {
   const commandField = useRef<HTMLTextAreaElement>(null);
   const resources = useRef<Resources | null>(null);
   const current = useRef<Session | undefined>(undefined);
+  // Keep only the public revision floor while a replaced session's data is cleared.
+  const floor = useRef<Pick<Session, "session_id" | "revision"> | undefined>(undefined);
   const generation = useRef(0);
   const panels = useRef({ ct: false, mesh: false });
   const lastPainted = useRef<Session | undefined>(undefined);
@@ -71,8 +73,13 @@ export function App() {
   const [needsSync, setNeedsSync] = useState(false);
   const [notice, setNotice] = useState<Notice>({ text: "Opening the demo case.", kind: "idle" });
 
+  function belowFloor(next: Session) {
+    return floor.current?.session_id === next.session_id && floor.current.revision > next.revision;
+  }
+
   function commit(next: Session, restored?: string, opening = false) {
-    if (current.current?.session_id === next.session_id && current.current.revision > next.revision) return;
+    if (belowFloor(next)) return;
+    floor.current = { session_id: next.session_id, revision: next.revision };
     current.current = next;
     panels.current = { ct: false, mesh: false };
     openingCamera.current = undefined;
@@ -110,7 +117,8 @@ export function App() {
   function clearWorkspace() {
     current.current = undefined;
     panels.current = { ct: false, mesh: false };
-    lastPainted.current = openingCamera.current = undefined;
+    lastPainted.current = undefined;
+    openingCamera.current = undefined;
     gesture.current = null;
     setGestureOwner(null);
     setSession(undefined);
@@ -179,7 +187,7 @@ export function App() {
       });
       if (scope !== generation.current) return;
       if (current.current && current.current.session_id !== next.session_id) clearWorkspace();
-      if (current.current && next.revision < current.current.revision) throw new Error("The API returned an older revision of this demo. Retry to refresh it.");
+      if (belowFloor(next)) throw new Error("The API returned an older revision of this demo. Retry to refresh it.");
       resources.current = { imaging, api };
       selectSession(next.session_id);
       commit(next, undefined, next.revision === 0);
@@ -191,6 +199,7 @@ export function App() {
       if (sessionChanged(error)) changed(mode !== "replacement");
       else {
         setNeedsSync(Boolean(current.current));
+        setReportStatus((status) => status === "loading" ? "unavailable" : status);
         setNotice({ text: messageFrom(error), kind: "error" });
       }
     } finally {
@@ -208,6 +217,16 @@ export function App() {
 
   const imaging = resources.current?.imaging;
   const sameAssets = session && imaging && matchesAssets(session, imaging);
+  const mismatchKey = session && imaging && !sameAssets
+    ? JSON.stringify([session.session_id, session.view.case_id, session.view.asset_revision]) : undefined;
+  const rechecked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!mismatchKey) { rechecked.current = undefined; return; }
+    if (!busy && !uncertain && !needsSync && rechecked.current !== mismatchKey) {
+      rechecked.current = mismatchKey;
+      void load(); // The manifest may have changed while this tab was open. Try once per mismatch.
+    }
+  }, [mismatchKey, busy, uncertain, needsSync]);
   const settled = Boolean(sameAssets && session === rendered && !fitOpening && !busy && !panelError && !uncertain && !needsSync);
   const ready = settled && gestureOwner === null;
   const canRecoverView = Boolean(sameAssets && panelError && !busy && !uncertain && !needsSync && !gestureOwner);
@@ -257,33 +276,39 @@ export function App() {
       }
       const revisionFloor = current.current!.revision;
       const older = next.revision < revisionFloor;
-      if (!older) commit(next, restored);
-      setNotice({
-        text: response.message,
-        kind: applied ? "success" : response.status === "clarify" ? "clarify" : "error",
-      });
+      const kind = applied ? "success" : response.status === "clarify" ? "clarify" : "error";
       if (response.evidence_id || response.status === "conflict" || (restored && !entries.some((entry) => entry.evidence_id === restored))) {
         void refreshReport(api, source.session_id);
       }
       if (replay || older) {
         // A replay returns the original receipt, even if another tab has since
-        // navigated. Verify the current view before enabling more commands.
+        // navigated. Never paint a historical receipt while checking the live view.
+        const minimum = Math.max(revisionFloor, next.revision);
+        floor.current = { session_id: source.session_id, revision: minimum };
+        setNotice({ text: "Confirming the current view…", kind: "idle" });
         try {
           const latest = await api.getSession();
           if (scope !== generation.current) return;
           if (latest.session_id !== source.session_id) { changed(true); return; }
-          if (latest.revision < Math.max(revisionFloor, next.revision)) throw new Error("The API returned an older revision.");
-          if (latest.revision > next.revision) {
-            commit(latest);
-            setNotice({ text: `${response.message} Showing the latest view.`, kind: applied ? "success" : "error" });
-          }
+          if (latest.revision < minimum) throw new Error("The API returned an older revision.");
+          // The original result may describe a different reference than the current view.
+          const isReceiptView = latest.revision === next.revision;
+          commit(latest, isReceiptView ? restored : undefined);
+          setNotice({ text: isReceiptView ? response.message : `${response.message} Showing the latest view.`, kind });
         } catch (error) {
           if (scope !== generation.current) return;
           if (sessionChanged(error)) { changed(true); return; }
           setNeedsSync(true);
           setNotice({ text: `${response.message} Could not refresh the current view.`, kind: "error" });
+          return;
         }
+      } else {
+        commit(next, restored);
+        setNotice({ text: response.message, kind });
       }
+      // A CT request that timed out may still occupy its old render queue. An
+      // absolute recovery reference gets a fresh viewer instead of waiting behind it.
+      if (applied && submission.restartViewers) setAttempt((value) => value + 1);
     } finally {
       if (scope === generation.current) {
         locked.current = false;
@@ -301,7 +326,7 @@ export function App() {
     if (!painted && !recovery) return;
     const request = { ...operation, command_id: crypto.randomUUID(), expected_revision: source.revision,
       rendered_revision: painted ? source.revision : lastPainted.current?.revision ?? 0 };
-    void execute({ source, request, draft });
+    void execute({ source, request, draft, restartViewers: recovery });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -366,7 +391,7 @@ export function App() {
 
   const marker = session?.view.marker;
   const targetName = imaging?.manifest.landmarks.find((landmark) => landmark.id === marker?.id)?.label;
-  const mismatch = session && !sameAssets ? "Asset revision mismatch. The session and the local imaging files belong to different case versions." : "";
+  const mismatch = mismatchKey ? `Asset revision mismatch. ${needsSync ? notice.text : "The session and the local imaging files belong to different case versions."}` : "";
   const rendering = session && rendered !== session;
   const statusText = mismatch || panelError || (rendering && !uncertain && !needsSync
     ? (restoredId ? "Restoring saved view…" : "Rendering the linked view…")

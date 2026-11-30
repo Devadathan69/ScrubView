@@ -9,7 +9,7 @@ async function rendered(page, revision) {
     if (error) throw new Error(error.textContent);
     return document.querySelector('.viewer-grid[aria-busy="false"]') &&
       (rev === undefined || Number(document.querySelector(".case-context div:last-child dd").textContent) === rev);
-  }, revision, { timeout: 35000 }); // includes the viewer's 30 s asset watchdog
+  }, revision);
 }
 
 // Installed before Cornerstone starts. Identify its stable RAF callback by witnessing a real
@@ -241,6 +241,31 @@ async function wrongSop({ page, state, manifest, field, run }) {
   assert.equal(await page.locator(".reference-card").count(), count);
 }
 
+async function runCheck(check, page, url) {
+  if (check === sameSop) await page.addInitScript(installPaintProbe);
+  await page.goto(url);
+  await rendered(page);
+  const mode = await page.locator(".mode").innerText();
+  const json = (path) => page.evaluate(async (path) => {
+    const response = await fetch(path, { cache: "no-store" });
+    if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+    return response.json();
+  }, path);
+  const state = mode.includes("Live") ? () => json("/api/session") :
+    () => page.evaluate(() => JSON.parse(sessionStorage.getItem("scrubview-starter-v1")).session);
+  const change = async (action) => {
+    const { revision } = await state();
+    await action();
+    await rendered(page, revision + 1);
+    return state();
+  };
+  await check({ page, state, change, manifest: await json("cases/demo-001/manifest.json"),
+    cdp: check === twoTouch || check === dprPick ? await page.context().newCDPSession(page) : undefined,
+    field: page.getByRole("textbox", { name: "Command text" }), run: page.locator(".command-form button[type=submit]"),
+  });
+  return mode;
+}
+
 // Caller supplies an isolated Chromium context with hasTouch: true. Each check owns a page
 // (new Cornerstone/Three engines and image caches); none needs to import the application.
 export async function verifyViewerRegressions(context, url) {
@@ -248,25 +273,10 @@ export async function verifyViewerRegressions(context, url) {
   const errors = [];
   for (const check of [sameSop, twoTouch, dprPick, wrongSop]) {
     const page = await context.newPage();
-    try {
-      if (check === sameSop) await page.addInitScript(installPaintProbe);
-      await page.goto(url);
-      await rendered(page);
-      mode = await page.locator(".mode").innerText();
-      const state = () => page.evaluate((live) => live
-        ? fetch("/api/session", { cache: "no-store" }).then((response) => response.json())
-        : JSON.parse(sessionStorage.getItem("scrubview-starter-v1")).session, mode.includes("Live"));
-      const manifest = await page.evaluate(() => fetch("cases/demo-001/manifest.json").then((r) => r.json()));
-      const change = async (action) => {
-        const { revision } = await state();
-        await action();
-        await rendered(page, revision + 1);
-        return state();
-      };
-      await check({ page, state, manifest, change, cdp: await context.newCDPSession(page),
-        field: page.getByRole("textbox", { name: "Command text" }), run: page.locator(".command-form button[type=submit]"),
-      });
-    } catch (cause) { errors.push(new Error(`${check.name}: ${cause.message}`, { cause })); }
+    page.setDefaultTimeout(35_000); // includes the viewer's 30 s asset watchdog
+    const crash = new Promise((_, reject) => page.once("pageerror", reject));
+    try { mode = await Promise.race([runCheck(check, page, url), crash]); }
+    catch (cause) { errors.push(new Error(`${check.name}: ${cause.message}`, { cause })); }
     finally { await page.close(); }
   }
   if (errors.length) throw new AggregateError(errors, errors.map((e) => e.message).join("\n"));
